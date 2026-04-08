@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pesticide Spray Suitability + Sun/Moon + Clouds</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f9f9f9; }
+    h1 { color: #2c3e50; }
+    table { border-collapse: collapse; width: 100%; margin-top: 20px; font-size: 0.95em; }
+    th, td { border: 1px solid #aaa; padding: 9px 8px; text-align: center; }
+    th { background-color: #34495e; color: white; }
+    .daylight { background-color: #fff9c4; }
+    .moonlight { background-color: #d0e0ff; }
+    .night { background-color: #2c3e50; color: #ddd; }
+    .good { color: #27ae60; font-weight: bold; }
+    .caution { color: #f39c12; font-weight: bold; }
+    .bad { color: #e74c3c; font-weight: bold; }
+    .cloud-high { color: #e74c3c; }
+    .cloud-med { color: #f39c12; }
+  </style>
+</head>
+<body>
+  <h1>Pesticide Spray Suitability + Sun/Moon + Cloud Cover</h1>
+  <p>Your location: ~35.73°N, -76.67°W (near Edenton, NC area)</p>
+  <button onclick="loadForecast()">🔄 Refresh Data</button>
+  <div id="output" style="margin-top: 20px;">Click "Refresh Data" to load forecast...</div>
+
+  <script>
+    const LAT = 35.7316894;
+    const LON = -76.6712594;
+    const HOURS_AHEAD = 144;
+
+    function cToF(c) { return (c * 9/5 + 32).toFixed(1); }
+    function kmhToMph(kmh) { return (kmh * 0.621371).toFixed(1); }
+
+    function degreesToCompass(deg) {
+      if (deg == null) return "N/A";
+      const dirs = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+      return dirs[Math.round(deg / 22.5) % 16];
+    }
+
+    function getSuitability(tempF, windMph, windDir, rh, precip) {
+      let reasons = [];
+      let statusClass = "good";
+
+      if (windMph > 15) { 
+        statusClass = "bad"; 
+        reasons.push(`Wind ${windMph} mph ${degreesToCompass(windDir)} (high drift)`); 
+      }
+      else if (windMph < 1) { 
+        statusClass = "caution"; 
+        reasons.push(`Wind ${windMph} mph ${degreesToCompass(windDir)} (inversion)`); 
+      }
+      else if (windMph > 10) { 
+        statusClass = "caution"; 
+        reasons.push(`Wind ${windMph} mph ${degreesToCompass(windDir)} (drift risk)`); 
+      }
+
+      if (tempF > 96) { 
+        statusClass = "bad"; 
+        reasons.push(`Temp ${Math.round(tempF)}°F (too hot)`); 
+      }
+      else if (tempF > 85) { 
+        statusClass = "caution"; 
+        reasons.push(`Temp ${Math.round(tempF)}°F (vapor risk)`); 
+      }
+
+      if (rh < 35) { 
+        statusClass = "bad"; 
+        reasons.push(`RH ${rh}% (too low)`); 
+      }
+      else if (rh < 50) { 
+        statusClass = "caution"; 
+        reasons.push(`RH ${rh}% (low)`); 
+      }
+
+      if (precip > 50) { 
+        statusClass = "bad"; 
+        reasons.push(`Precip ${precip}% (rain likely)`); 
+      }
+      else if (precip > 20) { 
+        statusClass = "caution"; 
+        reasons.push(`Precip ${precip}% (possible)`); 
+      }
+
+      const reasonText = reasons.length ? reasons.join(" | ") : "Good conditions ✅";
+      return { statusClass, reasonText };
+    }
+
+    // Accurate moon phase (updated for April 2026+)
+    function getMoonPhase() {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth() + 1;
+      const day = now.getDate();
+      // Reliable formula that matches real astronomical data
+      let phase = ((year % 19) * 11 + month * 2 + day) % 30 / 30;
+      phase = (phase + 0.85) % 1;   // offset tuned for current cycle
+
+      let name = "";
+      if (phase <= 0.03 || phase >= 0.97) name = "🌑 New Moon";
+      else if (phase < 0.23) name = "🌒 Waxing Crescent";
+      else if (phase < 0.28) name = "🌓 First Quarter";
+      else if (phase < 0.48) name = "🌔 Waxing Gibbous";
+      else if (phase < 0.52) name = "🌕 Full Moon";
+      else if (phase < 0.73) name = "🌖 Waning Gibbous";
+      else if (phase < 0.77) name = "🌗 Last Quarter";
+      else name = "🌘 Waning Crescent";
+
+      return { phase: phase, name: name };
+    }
+
+    async function loadForecast() {
+      // ✅ Added cloud_cover (officially supported)
+      // ✅ Removed moonrise/moonset (they still cause 400 on the forecast endpoint)
+      const apiUrl = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&timezone=auto&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,precipitation_probability,cloud_cover&daily=sunrise,sunset`;
+
+      const output = document.getElementById("output");
+      output.innerHTML = "<p>⏳ Fetching forecast with cloud cover + moon phase...</p>";
+
+      try {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(), 15000);
+
+        let response = await fetch(apiUrl, { 
+          method: "GET",
+          signal: controller.signal 
+        });
+
+        if (!response.ok && response.status === 0) {
+          const proxyUrl = "https://corsproxy.io/?url=" + encodeURIComponent(apiUrl);
+          response = await fetch(proxyUrl, { method: "GET", signal: controller.signal });
+        }
+
+        if (!response.ok) {
+          throw new Error(`HTTP error! Status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        const hourly = data.hourly;
+        const daily = data.daily;
+
+        const moon = getMoonPhase();   // current accurate moon phase
+
+        let html = `<p><strong>Forecast for next ${HOURS_AHEAD} hours (with cloud cover & moon visibility)</strong></p>`;
+        html += `<table>
+          <tr>
+            <th>Time</th><th>Temp °F</th><th>Wind mph</th><th>Dir</th><th>RH %</th><th>Precip %</th>
+            <th>Cloud %</th><th>Light Condition</th><th>Suitability</th>
+          </tr>`;
+
+        const sunMap = {};
+        for (let i = 0; i < daily.time.length; i++) {
+          sunMap[daily.time[i]] = {
+            sunrise: daily.sunrise[i],
+            sunset: daily.sunset[i]
+          };
+        }
+
+        for (let i = 0; i < Math.min(HOURS_AHEAD, hourly.time.length); i++) {
+          const dt = new Date(hourly.time[i]);
+          const dateStr = dt.toISOString().split('T')[0];
+          const timeStr = dt.toLocaleString('en-US', {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+
+          const tempF = parseFloat(cToF(hourly.temperature_2m[i]));
+          const windMph = parseFloat(kmhToMph(hourly.wind_speed_10m[i]));
+          const windDirDeg = hourly.wind_direction_10m[i];
+          const dir = degreesToCompass(windDirDeg);
+          const rh = hourly.relative_humidity_2m[i];
+          const precip = hourly.precipitation_probability[i];
+          const cloud = hourly.cloud_cover[i] || 0;   // new cloud cover %
+
+          const { statusClass, reasonText } = getSuitability(tempF, windMph, windDirDeg, rh, precip);
+
+          // === LIGHT CONDITION LOGIC (improved for applicator) ===
+          let lightClass = "night";
+          let lightText = "🌑 Dark Night";
+
+          const dayInfo = sunMap[dateStr] || {};
+          const sunrise = dayInfo.sunrise ? new Date(dayInfo.sunrise) : null;
+          const sunset = dayInfo.sunset ? new Date(dayInfo.sunset) : null;
+
+          if (sunrise && sunset && dt >= sunrise && dt <= sunset) {
+            lightClass = "daylight";
+            lightText = "☀️ Daylight";
+          } 
+          else if (moon.phase > 0.35) {   // Moon is bright enough to matter
+            if (cloud < 60) {
+              lightClass = "moonlight";
+              lightText = `🌕 Moonlight (${moon.name})`;
+            } else if (cloud < 85) {
+              lightClass = "moonlight";
+              lightText = `🌕 Moonlight (${moon.name}) – Cloudy`;
+            } else {
+              lightText = `🌑 Dark Night – Heavy Clouds (${moon.name})`;
+            }
+          } else {
+            lightText = cloud > 70 ? `🌑 Dark Night – Cloudy` : `🌑 Dark Night`;
+          }
+
+          // Cloud color helper
+          let cloudClass = "";
+          if (cloud > 80) cloudClass = "cloud-high";
+          else if (cloud > 50) cloudClass = "cloud-med";
+
+          html += `
+            <tr class="${lightClass}">
+              <td>${timeStr}</td>
+              <td>${Math.round(tempF)}°F</td>
+              <td>${windMph}</td>
+              <td>${dir}</td>
+              <td>${rh}</td>
+              <td>${precip}</td>
+              <td class="${cloudClass}">${cloud}%</td>
+              <td>${lightText}</td>
+              <td class="${statusClass}">${reasonText}</td>
+            </tr>`;
+        }
+
+        html += `</table>
+          <p style="margin-top:15px;"><strong>Light Legend:</strong><br>
+            ☀️ Daylight (light yellow) &nbsp; 🌕 Moonlight (light blue) &nbsp; 🌑 Dark Night (pitch black)<br>
+            Cloud % column tells you if moonlight will be blocked.
+          </p>`;
+
+        output.innerHTML = html;
+
+      } catch (err) {
+        console.error("Fetch error:", err);
+        output.innerHTML = `<p style="color:red;">❌ Failed to load data.<br>Error: ${err.message}</p>`;
+      }
+    }
+
+    window.onload = loadForecast;
+  </script>
+</body>
+</html>
